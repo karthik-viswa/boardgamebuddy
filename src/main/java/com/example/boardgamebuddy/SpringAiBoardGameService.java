@@ -1,16 +1,22 @@
 package com.example.boardgamebuddy;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.evaluation.EvaluationRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
-import org.springframework.retry.annotation.Recover;
+//import org.springframework.retry.annotation.Recover;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 
 
 @Service
 public class SpringAiBoardGameService implements BoardGameService {
+
+    private static final Logger log = LoggerFactory.getLogger(SpringAiBoardGameService.class);
 
     private final ChatClient chatClient;
     private final CustomRelevancyEvaluator evaluator;
@@ -40,16 +46,42 @@ public class SpringAiBoardGameService implements BoardGameService {
     public Answer askQuestion(Question question) {
         var gameRules = gameRulesService.getRulesFor(question.gameTitle());
 
-        var answerText = chatClient.prompt()
+        var responseEntity = chatClient.prompt()
                 .system(systemSpec -> systemSpec
                         .text(promptTemplate)
                         .param("gameTitle", question.gameTitle())
                         .param("rules", gameRules))
                 .user(question.question())
                 .call()
-                .content();
+                .responseEntity(Answer.class);
 
-        return new Answer(question.gameTitle(), answerText);
+        var response = responseEntity.response();
+
+        var metadata = response.getMetadata();
+        logUsage(metadata.getUsage());
+
+        return responseEntity.entity();
+    }
+
+    private void logUsage(Usage usage) {
+        log.info("Token usage: prompt={}, generation={}, total={}",
+                usage.getPromptTokens(),
+                usage.getCompletionTokens(),
+                usage.getTotalTokens());
+    }
+
+    @Override
+    public Flux<String> askQuestionAndStream(Question question) {
+        var gameRules = gameRulesService.getRulesFor(question.gameTitle());
+
+        return chatClient.prompt()
+                .system(systemSpec -> systemSpec
+                        .text(promptTemplate)
+                        .param("gameTitle", question.gameTitle())
+                        .param("rules", gameRules))
+                .user(question.question())
+                .stream()
+                .content();
     }
 
 //    @Override
@@ -65,7 +97,7 @@ public class SpringAiBoardGameService implements BoardGameService {
 //        return new Answer(answerText);
 //    }
 
-    @Recover
+//    @Recover
     public Answer recover(AnswerNotRelevantException e) {
         return new Answer(null, "I'm sorry, I wasn't able to answer the question.");
     }
